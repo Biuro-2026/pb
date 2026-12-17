@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- BLOKADA WYSYŁANIA: strona może wczytać tylko własne pliki i nie może łączyć się z żadnym serwerem
+     (connect-src 'none', form-action 'none'). Dane z telefonu nie mają którędy wyjść. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>PB</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="ikona-192.png">
+<link rel="apple-touch-icon" href="ikona-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PB">
+<meta name="theme-color" content="#1d7a46">
+<style>
+  :root {
+    --tlo: #f4f5f7; --karta: #ffffff; --tekst: #1d2330; --szary: #6b7280; --linia: #dde1e7;
+    --niebieski: #1f5fbf; --zielony: #1d7a46; --pomaranczowy: #b35c00; --czerwony: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 19px; line-height: 1.4; background: var(--tlo); color: var(--tekst); }
+  header { background: var(--tekst); color: #fff; padding: 14px 16px; }
+  header h1 { margin: 0; font-size: 1.35em; }
+  header .data { font-size: 1em; margin-top: 4px; }
+  .testowe { display: inline-block; background: #ffd84d; color: #000; font-weight: 700; font-size: 0.75em; padding: 2px 10px; border-radius: 6px; margin-top: 8px; }
+  .testowe.prawdziwe { background: #1d7a46; color: #fff; }
+  .narzedzia { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .narzedzia button, .narzedzia label.przycisk {
+    font: inherit; font-size: 0.8em; font-weight: 700; padding: 8px 12px; border-radius: 8px; border: none; cursor: pointer; background: #fff; color: var(--tekst);
+  }
+  .narzedzia .zablokuj { background: #ffd84d; }
+  main { max-width: 1100px; margin: 0 auto; padding: 10px; }
+  section { margin-bottom: 28px; }
+  h2 { font-size: 1.35em; margin: 0 0 12px; }
+  h3 { font-size: 1.1em; margin: 0 0 10px; }
+  h4 { font-size: 1em; margin: 12px 0 6px; color: var(--szary); }
+  .siatka, .zadania { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 760px) { .siatka, .zadania { grid-template-columns: 1fr 1fr; } body { font-size: 20px; } main { padding: 16px; } }
+  .karta { background: var(--karta); border: 1px solid var(--linia); border-radius: 12px; padding: 14px; }
+  .dzien { margin-bottom: 16px; }
+  .poz { border-top: 1px solid var(--linia); padding: 10px 0; }
+  .poz:first-of-type { border-top: none; }
+  .poz .glowna { font-weight: 700; font-size: 1.05em; }
+  .szczegoly { color: var(--szary); }
+  .pusto { color: var(--szary); font-style: italic; }
+  .godz { font-weight: 700; color: var(--niebieski); }
+  .znak { display: inline-block; font-size: 0.8em; font-weight: 700; padding: 1px 8px; border-radius: 6px; margin-left: 6px; white-space: nowrap; }
+  .znak.uwaga { background: #fde9d4; color: var(--pomaranczowy); }
+  .znak.pilne { background: #fbdcd9; color: var(--czerwony); }
+  .znak.info { background: #e3ecfa; color: var(--niebieski); }
+  .licznik { display: inline-block; min-width: 1.8em; text-align: center; background: var(--niebieski); color: #fff; border-radius: 999px; font-size: 0.85em; padding: 0 8px; margin-left: 6px; }
+  .licznik.zero { background: var(--zielony); }
+  .akcje { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .akcje a, .akcje button { font: inherit; font-size: 0.85em; font-weight: 700; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--linia); background: #fff; color: var(--tekst); text-decoration: none; cursor: pointer; }
+  .akcje .wa { background: #1d7a46; color: #fff; border-color: #1d7a46; }
+  .akcje .wylaczony { background: #eceef1; color: var(--szary); cursor: not-allowed; }
+  .akcje .ok { background: #e3f4ea; color: var(--zielony); }
+  .akcje .odhacz { background: #e3ecfa; color: var(--niebieski); border-color: #c7d7f2; }
+  .tel { color: var(--szary); font-size: 0.9em; }
+  .obiekty { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .obiekt-gora { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+  .poz-mala { border-top: 1px solid var(--linia); padding: 8px 0; font-size: 0.9em; }
+  .poz-mala .rez-gora { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .poz-mala .rez-gora .linki { white-space: nowrap; }
+  .poz-mala .rez-gora button { font: inherit; font-weight: 700; color: var(--niebieski); background: none; border: none; padding: 0 0 0 10px; cursor: pointer; }
+  .poz-mala.anul { opacity: 0.55; }
+  .poz-mala.anul b { text-decoration: line-through; }
+  .poz-mala.minela { opacity: 0.6; }
+  mark { background: #ffe58a; padding: 0 2px; }
+  .szukajka { margin-bottom: 14px; }
+  .szukajka input[type=search] { width: 100%; font-size: 1.05em; padding: 12px 14px; border: 2px solid var(--linia); border-radius: 10px; background: #fff; }
+  .przelacznik { display: inline-block; margin: 8px 0 4px; font-size: 0.9em; cursor: pointer; }
+  .licz { color: var(--szary); font-size: 0.85em; }
+  .anulowane .poz { color: var(--szary); opacity: 0.7; }
+  .anulowane .glowna { text-decoration: line-through; }
+  footer { color: var(--szary); font-size: 0.8em; text-align: center; padding: 16px; }
+  #komunikat { display: none; margin: 10px; padding: 12px 14px; border-radius: 10px; background: #fff; border: 2px solid var(--niebieski); }
+  #komunikat.blad { border-color: var(--czerwony); }
+  #komunikat .zamknij { float: right; font: inherit; font-weight: 700; border: none; background: none; cursor: pointer; }
+  #komunikat pre { white-space: pre-wrap; font-size: 0.75em; background: var(--tlo); padding: 8px; border-radius: 6px; }
+
+  /* Ekran blokady */
+  #blokada { max-width: 480px; margin: 0 auto; padding: 24px 16px; }
+  #blokada h1 { font-size: 1.4em; margin: 0 0 6px; }
+  #blokada .pole { margin: 14px 0; }
+  #blokada input[type=password] { width: 100%; font-size: 1.1em; padding: 12px; border: 2px solid var(--linia); border-radius: 10px; }
+  #blokada .glowny { width: 100%; font: inherit; font-weight: 700; padding: 14px; border: none; border-radius: 10px; background: var(--tekst); color: #fff; cursor: pointer; }
+  #blokada .glowny:disabled { opacity: 0.6; }
+  #blokada .male { display: flex; flex-direction: column; gap: 10px; margin-top: 26px; }
+  #blokada .male button, #blokada .male label { font: inherit; font-size: 0.85em; padding: 10px; border-radius: 10px; border: 1px solid var(--linia); background: #fff; cursor: pointer; text-align: center; }
+  #blokada .male .grozne { color: var(--czerwony); border-color: #f0c6c1; }
+  #blokada .info { font-size: 0.85em; color: var(--szary); }
+  #blokada .blad { color: var(--czerwony); font-weight: 700; min-height: 1.4em; }
+
+  /* Edycja rezerwacji */
+  #edycja { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none; align-items: flex-end; justify-content: center; z-index: 10; }
+  #edycja.otwarta { display: flex; }
+  #edycja form { background: #fff; width: 100%; max-width: 560px; max-height: 92vh; overflow: auto; border-radius: 16px 16px 0 0; padding: 16px; }
+  #edycja label { display: block; margin: 10px 0 0; font-size: 0.85em; color: var(--szary); }
+  #edycja input, #edycja select, #edycja textarea { display: block; width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #8a919c; border-radius: 8px; margin-top: 3px; background: #fff; }
+  #edycja .dwa { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  #edycja .przyciski { display: flex; gap: 10px; margin-top: 16px; position: sticky; bottom: -16px; background: #fff; padding: 10px 0 16px; }
+  #edycja .przyciski button { flex: 1; font: inherit; font-weight: 700; padding: 12px; border-radius: 10px; border: 1px solid var(--linia); background: #fff; cursor: pointer; }
+  #edycja .przyciski .zapisz { background: var(--tekst); color: #fff; border-color: var(--tekst); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- ============ EKRAN BLOKADY ============ -->
+<div id="blokada">
+  <h1>PB · dashboard na telefon</h1>
+  <div class="info">Rezerwacje są zapisane tylko w tym telefonie, zaszyfrowane Twoim hasłem. Ta strona zawiera sam program, bez danych, i nie może niczego wysyłać do internetu.</div>
+
+  <form id="f-nowe" hidden autocomplete="off">
+    <h2 style="font-size:1.1em;margin-top:22px">Pierwsze uruchomienie: ustaw hasło</h2>
+    <div class="info">Hasło znasz tylko Ty. Bez niego danych nie da się odczytać, także Ty po jego zapomnieniu (wtedy wczytujesz wydruk z Bookinga od nowa). Najlepiej kilka słów, co najmniej 8 znaków.</div>
+    <div class="pole"><input type="password" id="h-nowe1" placeholder="Nowe hasło" autocomplete="new-password"></div>
+    <div class="pole"><input type="password" id="h-nowe2" placeholder="Powtórz hasło" autocomplete="new-password"></div>
+    <div class="blad" id="b-nowe" role="alert"></div>
+    <button class="glowny" type="submit">Ustaw hasło i zacznij</button>
+  </form>
+
+  <form id="f-haslo" hidden autocomplete="off">
+    <h2 style="font-size:1.1em;margin-top:22px" id="t-haslo">Wpisz hasło</h2>
+    <div class="pole"><input type="password" id="h-haslo" placeholder="Hasło" autocomplete="current-password"></div>
+    <div class="blad" id="b-haslo" role="alert"></div>
+    <button class="glowny" type="submit" id="p-haslo">Odblokuj</button>
+    <button type="button" id="p-anuluj-kopie" hidden style="margin-top:10px;width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--linia);background:#fff">Anuluj przywracanie</button>
+  </form>
+
+  <div class="male">
+    <label>Przywróć z kopii zapasowej<input type="file" id="plik-kopia" accept=".json,application/json" hidden></label>
+    <button type="button" id="p-demo">Zobacz na danych testowych (demo)</button>
+    <button type="button" id="p-usun" class="grozne" hidden>Zapomniałam hasła: usuń dane z tego telefonu</button>
+  </div>
+  <div class="info" id="info-pamiec" style="margin-top:16px"></div>
+</div>
+
+<!-- ============ DASHBOARD ============ -->
+<div id="app" hidden>
+<header>
+  <h1>Dashboard operacyjny</h1>
+  <div class="data" id="naglowek-data"></div>
+  <div class="testowe" id="tryb"></div>
+  <div class="narzedzia">
+    <label class="przycisk" id="p-import">Wczytaj wydruk z Bookinga<input type="file" id="plik-booking" accept=".pdf,.html,.htm,application/pdf,text/html" hidden></label>
+    <button type="button" id="p-kopia">Kopia zapasowa</button>
+    <button type="button" class="zablokuj" id="p-zablokuj">Zablokuj</button>
+  </div>
+</header>
+
+<div id="komunikat" role="status"></div>
+
+<main>
+  <section>
+    <h2>Dziś i jutro</h2>
+    <div id="dzis-jutro"></div>
+  </section>
+
+  <section id="sekcja-obiekty">
+    <h2>Apartamenty i rezerwacje<span class="licznik" id="obiekty-licznik"></span></h2>
+    <div class="szukajka">
+      <input type="search" id="szukaj" placeholder="Szukaj: gość, nr rezerwacji, apartament albo data (np. 24.12)" autocomplete="off">
+      <label class="przelacznik"><input type="checkbox" id="pokaz-wszystkie"> pokaż też zakończone i anulowane</label>
+      <div class="szczegoly" id="szukaj-wynik"></div>
+    </div>
+    <div class="obiekty" id="obiekty"></div>
+  </section>
+
+  <section>
+    <h2>Do zrobienia</h2>
+    <div class="zadania" id="do-zrobienia"></div>
+  </section>
+
+  <section class="anulowane">
+    <h2>Anulowane</h2>
+    <div class="karta" id="anulowane"></div>
+  </section>
+</main>
+<footer id="stopka"></footer>
+</div>
+
+<!-- ============ EDYCJA REZERWACJI ============ -->
+<div id="edycja">
+  <form id="f-edycja" autocomplete="off">
+    <h3 id="e-tytul"></h3>
+    <div class="szczegoly" id="e-opis" style="font-size:0.85em"></div>
+    <div class="dwa">
+      <div><label>Telefon (z kierunkowym, np. +48…)<input type="tel" name="telefon"></label></div>
+      <div><label>Język wiadomości<select name="jezyk"><option value="">?</option><option value="pl">PL</option><option value="en">EN</option><option value="es">ES</option><option value="de">DE</option></select></label></div>
+      <div><label>Godzina przyjazdu<input type="time" name="godzina_przyjazdu"></label></div>
+      <div><label>Transport z lotniska<select name="transport_lotnisko"><option value="nie">nie</option><option value="tak">tak</option></select></label></div>
+      <div><label>Transport potwierdzony<select name="transport_ok"><option value="">nie</option><option value="tak">tak</option></select></label></div>
+      <div><label>Karta rejestracyjna<select name="ankieta"><option>niewysłana</option><option>wysłana</option><option>wypełniona</option></select></label></div>
+      <div><label>SES.Hospedajes<select name="ses"><option>do zgłoszenia</option><option>zgłoszone</option></select></label></div>
+      <div><label>Info o przyjeździe<select name="info_wyslane"><option value="nie">niewysłane</option><option value="tak">wysłane</option></select></label></div>
+    </div>
+    <label>Uwagi<textarea name="uwagi" rows="2"></textarea></label>
+    <div class="przyciski"><button type="button" id="e-anuluj">Anuluj</button><button type="submit" class="zapisz">Zapisz</button></div>
+  </form>
+</div>
+
+<script src="lokale.js"></script>
+<script src="dane.js"></script>
+<script src="wiadomosci.js"></script>
+<script src="karta-pdf.js"></script>
+<script src="import-booking.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
