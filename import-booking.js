@@ -158,7 +158,7 @@ var ImportBooking = (function () {
         var raw = body.substring(p, ei);
         strm = /\/FlateDecode/i.test(dict) ? await rozpakuj(raw) : raw;
       }
-      obj.set(parseInt(m[1], 10), { dict: dict, strm: strm });
+      obj.set(parseInt(m[1], 10), { dict: dict, strm: strm, poz: m.index });   // późniejsza wersja (aktualizacja pliku) wygrywa
     }
     // obiekty spakowane w strumieniach obiektów (ObjStm)
     Array.from(obj.keys()).forEach(function (k) {
@@ -170,7 +170,8 @@ var ImportBooking = (function () {
         for (var i = 0; i < pary.length; i++) {
           var nr = pary[i][0], od = first + pary[i][1];
           var dok = i + 1 < pary.length ? first + pary[i + 1][1] : o.strm.length;
-          if (!obj.has(nr) && od < o.strm.length && dok > od) obj.set(nr, { dict: o.strm.substring(od, dok), strm: null });
+          var byl = obj.get(nr);
+          if ((!byl || byl.poz < o.poz) && od < o.strm.length && dok > od) obj.set(nr, { dict: o.strm.substring(od, dok), strm: null, poz: o.poz });
         }
       }
     });
@@ -814,6 +815,8 @@ var ImportBooking = (function () {
 
   return {
     czytaj: czytaj, rodzaj: rodzaj,
+    // wspólny czytnik obiektów PDF (używa go też ses.js do odczytu wypełnionej karty)
+    obiektyPdf: async function (dane) { var st = {}; return wczytajObiektyPdf(bajtyNaTekst(dane instanceof Uint8Array ? dane : new Uint8Array(dane)), st); },
     // do testów na wymyślonych plikach: surowe pozycje tekstu
     _pozycje: async function (dane) { var st = {}; return tekstPdf(await wczytajObiektyPdf(bajtyNaTekst(new Uint8Array(dane)), st), "pozycje", st); },
     _uklad: function (poz) { var c = { ostrzezenia: [], uklad: "" }; var l = ukladStron(poz, c); return { linie: l, szkielet: c.szkielet }; }

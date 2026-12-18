@@ -44,7 +44,9 @@
   }
   function normalizuj(s) {
     s = s || {};
-    return { rezerwacje: Array.isArray(s.rezerwacje) ? s.rezerwacje : [], zmiany: s.zmiany || {}, import: s.import || null };
+    return { rezerwacje: Array.isArray(s.rezerwacje) ? s.rezerwacje : [], zmiany: s.zmiany || {}, import: s.import || null,
+      goscie: s.goscie || {},   // dane gości z odesłanych kart: { nr_rezerwacji: [osoba, ...] }
+      ses: s.ses || {} };       // ustawienia SES: { kody: { id_lokalu: kod }, tipoPago, godzWejscia, godzWyjscia }
   }
   async function zapisz() {
     if (!sesja || sesja.demo) return true;
@@ -64,7 +66,7 @@
     ["dzis-jutro", "obiekty", "do-zrobienia", "anulowane", "komunikat"].forEach(function (id) { $(id).innerHTML = ""; });
     $("komunikat").style.display = "none";
     $("szukaj").value = "";
-    zamknijEdycje();
+    zamknijEdycje(); zamknijOkno();
     var jest = !!lsCzytaj();
     $("f-nowe").hidden = jest || !!kopiaDoPrzywrocenia;
     $("f-haslo").hidden = !jest && !kopiaDoPrzywrocenia;
@@ -128,7 +130,7 @@
   });
   $("p-anuluj-kopie").addEventListener("click", function () { kopiaDoPrzywrocenia = null; pokazBlokade(); });
   $("p-demo").addEventListener("click", function () {
-    sesja = { demo: true, stan: { rezerwacje: JSON.parse(JSON.stringify(TESTOWE)), zmiany: {}, import: null } };
+    sesja = { demo: true, stan: normalizuj({ rezerwacje: JSON.parse(JSON.stringify(TESTOWE)) }) };
     otworz();
   });
   $("p-usun").addEventListener("click", function () {
@@ -299,14 +301,26 @@
     var transport = biezace.filter(function (r) { return r.transport_lotnisko === "tak" && r.transport_ok !== "tak"; });
     var info = biezace.filter(function (r) { return r.info_wyslane === "nie"; });
 
-    var konta = {};
-    ses.forEach(function (r) { var k = lokal(r).konto_ses || "Konto SES: do potwierdzenia"; (konta[k] = konta[k] || []).push(r); });
-    var sesHtml = '<div class="karta"><h3>Zgłoś do SES<span class="licznik' + (ses.length ? "" : " zero") + '">' + ses.length + "</span></h3>";
+    // SES: jeden plik XML na apartament (kod lokalu z SES), dane gości z odesłanych kart
+    var wgLokalu = {};
+    ses.forEach(function (r) { (wgLokalu[r.id_lokalu] = wgLokalu[r.id_lokalu] || []).push(r); });
+    var sesHtml = '<div class="karta"><h3>Zgłoś do SES<span class="licznik' + (ses.length ? "" : " zero") + '">' + ses.length + "</span></h3>" +
+      '<div class="akcje"><label class="przycisk wa">Wczytaj kartę gościa<input type="file" data-plik-karta accept=".pdf,application/pdf" multiple hidden></label>' +
+      '<button data-ses-ustawienia="1">Ustawienia SES</button></div>';
     if (!ses.length) sesHtml += '<div class="pusto">Nic do zrobienia</div>';
-    Object.keys(konta).sort().forEach(function (k) {
-      sesHtml += "<h4>" + esc(k) + " (" + konta[k].length + ")</h4>" + konta[k].map(function (r) {
-        return pozZadanie(r, function (x) { return '<div class="akcje">' + przyciskOdhacz(x, "ses", "zgłoszone", "zgłoszone") + edytuj(x) + "</div>"; });
-      }).join("");
+    Object.keys(wgLokalu).sort(function (a, b) { return lokal({ id_lokalu: a }).nazwa_robocza.localeCompare(lokal({ id_lokalu: b }).nazwa_robocza, "es"); }).forEach(function (idL) {
+      var lista = wgLokalu[idL], kod = (sesja.stan.ses.kody || {})[idL] || "";
+      var gotowe = lista.filter(function (r) { return stanSes(r).gotowa; }).length;
+      sesHtml += "<h4>" + esc(lokal({ id_lokalu: idL }).nazwa_robocza) + " · kod SES: " + (kod ? esc(kod) : '<span class="znak uwaga">brak</span>') + "</h4>" +
+        lista.map(function (r) {
+          return pozZadanie(r, function (x) {
+            var st = stanSes(x);
+            return '<div class="szczegoly">' + st.opis + "</div>" +
+              '<div class="akcje"><button data-ses-sprawdz="' + bNr(x) + '">' + (st.kart ? "Sprawdź dane gości" : "Dane gości") + "</button>" +
+              przyciskOdhacz(x, "ses", "zgłoszone", "zgłoszone") + edytuj(x) + "</div>";
+          });
+        }).join("") +
+        '<div class="akcje"><button class="wa" data-ses-plik="' + esc(idL) + '"' + (gotowe ? "" : " disabled") + ">Plik do SES (" + gotowe + " z " + lista.length + ")</button></div>";
     });
     sesHtml += "</div>";
 
@@ -461,8 +475,20 @@
     ["Dirección / Address", true, ""], ["Dirección adicional / Additional address", false, ""], ["País / Country", true, ""],
     ["Provincia / Province", true, "only for Spain"], ["Municipio / Town", true, ""], ["Código postal / Postcode", true, ""]
   ];
-  // Zwykłe pobranie pliku przez przeglądarkę (plik powstaje w telefonie, nic nie idzie do internetu).
+  // Zapis pliku w telefonie (nic nie idzie do internetu). Na claude.ai przez funkcję „downloads”,
+  // na własnej stronie zwykłym pobraniem przeglądarki. Ten sam app.js działa w obu miejscach.
+  var pobieranie = null;
+  if (window.claude && window.claude.use) window.claude.use("downloads").then(function (d) { pobieranie = d; }).catch(function () {});
   async function zapiszPlik(nazwa, blob) {
+    if (pobieranie) {
+      try { await pobieranie.save({ filename: nazwa, data: blob }); return true; }
+      catch (e) {
+        var k = e && e.code;
+        pokazKomunikat(k === "declined" ? "Anulowano zapis pliku." : k === "rate_limited" ? "Okno zapisu jest już otwarte, spróbuj za chwilę." :
+          k === "host_unavailable" ? "Ta aplikacja nie zapisuje plików. Otwórz stronę w przeglądarce." : "Nie udało się zapisać pliku (" + (k || "błąd") + ").", k !== "declined");
+        return false;
+      }
+    }
     try {
       var url = URL.createObjectURL(blob), a = document.createElement("a");
       a.href = url; a.download = nazwa; a.rel = "noopener"; a.style.display = "none";
@@ -483,7 +509,7 @@
     var n = dorosli + dzieci, wieki = r.wiek_dzieci || [], osobyL = [];
     for (var k = 1; k <= n; k++) osobyL.push({ dziecko: k > dorosli, wiek: k > dorosli ? wieki[k - dorosli - 1] : undefined });
     var sklad = dorosli + (dorosli === 1 ? " adulto / adult" : " adultos / adults") + (dzieci ? " + " + dzieci + (dzieci === 1 ? " niño / child" : " niños / children") : "");
-    var bajty = KartaPdf.zbuduj({ nr: r.id_rezerwacji, obiekt: l.nazwa_robocza, termin: dataPL(r.przyjazd) + " – " + dataPL(r.wyjazd), liczba: n, sklad: sklad, osoby: osobyL, pola: DANE, adres: ADRES });
+    var bajty = KartaPdf.zbuduj({ nr: r.id_rezerwacji, obiekt: l.nazwa_robocza, termin: dataPL(r.przyjazd) + " – " + dataPL(r.wyjazd), liczba: n, sklad: sklad, osoby: osobyL, maDzieci: dzieci > 0 });
     var nazwa = "Parte-de-viajeros-" + r.id_rezerwacji + ".pdf";
     var blob = new Blob([bajty], { type: "application/pdf" });
     // 1) Udostępnij (okno telefonu: WhatsApp, Mail…) - PDF w załączniku, tekst wiadomości w języku gościa.
@@ -504,6 +530,212 @@
     if (await zapiszPlik(nazwa, blob))
       pokazKomunikat("Udostępnianie nie zadziałało w tym widoku (" + powod + "), więc zapisano " + nazwa + ". Wyślij go gościowi jako załącznik.");
   }
+
+  // =====================================================================
+  // SES.HOSPEDAJES: karty gości -> sprawdzenie -> plik XML (wgrywa Tomasz)
+  // Dane gości są tylko w zaszyfrowanym stanie (sesja.stan.goscie). Nic nie jest wysyłane.
+  // =====================================================================
+  (function stylSes() {
+    var st = document.createElement("style");
+    st.textContent =
+      ".akcje label.przycisk { font-size: 0.85em; font-weight: 700; padding: 8px 12px; border-radius: 8px; border: 1px solid #1d7a46; background: #1d7a46; color: #fff; cursor: pointer; }" +
+      ".akcje button:disabled { opacity: 0.45; cursor: not-allowed; }" +
+      "#okno-ses { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none; align-items: flex-end; justify-content: center; z-index: 11; }" +
+      "#okno-ses.otwarta { display: flex; }" +
+      "#okno-ses .tresc { background: #fff; width: 100%; max-width: 640px; max-height: 94vh; overflow: auto; border-radius: 16px 16px 0 0; padding: 16px; }" +
+      "#okno-ses fieldset { border: 1px solid var(--linia); border-radius: 10px; margin: 14px 0 0; padding: 4px 12px 12px; }" +
+      "#okno-ses legend { font-weight: 700; padding: 0 6px; }" +
+      "#okno-ses label { display: block; margin: 8px 0 0; font-size: 0.85em; color: var(--szary); }" +
+      "#okno-ses input, #okno-ses select { display: block; width: 100%; font: inherit; padding: 7px 9px; border: 1px solid #8a919c; border-radius: 8px; margin-top: 3px; background: #fff; }" +
+      "#okno-ses .zle input, #okno-ses .zle select { border: 2px solid var(--czerwony); background: #fff6f5; }" +
+      "#okno-ses .bl { color: var(--czerwony); font-size: 0.85em; font-weight: 700; }" +
+      "#okno-ses .ok-ses { color: var(--zielony); font-weight: 700; }" +
+      "#okno-ses .dwa { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }" +
+      "#okno-ses .przyciski { display: flex; gap: 10px; margin-top: 16px; position: sticky; bottom: -16px; background: #fff; padding: 10px 0 16px; }" +
+      "#okno-ses .przyciski button { flex: 1; font: inherit; font-weight: 700; padding: 12px; border-radius: 10px; border: 1px solid var(--linia); background: #fff; cursor: pointer; }" +
+      "#okno-ses .przyciski .zapisz { background: var(--tekst); color: #fff; border-color: var(--tekst); }" +
+      "#okno-ses .usun { margin-top: 18px; font: inherit; font-size: 0.85em; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--czerwony); color: var(--czerwony); background: #fff; }";
+    document.head.appendChild(st);
+    var o = document.createElement("div"); o.id = "okno-ses"; o.innerHTML = '<div class="tresc"></div>';
+    o.addEventListener("click", function (e) { if (e.target === o) zamknijOkno(); });
+    document.body.appendChild(o);
+  })();
+  function zamknijOkno() { var o = $("okno-ses"); if (o) { o.classList.remove("otwarta"); o.querySelector(".tresc").innerHTML = ""; } }
+  function okno(html) { var o = $("okno-ses"); o.querySelector(".tresc").innerHTML = html; o.classList.add("otwarta"); o.querySelector(".tresc").scrollTop = 0; return o.querySelector(".tresc"); }
+
+  function ustawSes(r) {
+    var u = sesja.stan.ses || {}, l = lokal(r);
+    return { kod: (u.kody || {})[r.id_lokalu] || "", tipoPago: u.tipoPago || "",
+      godzWejscia: r.godzina_przyjazdu || u.godzWejscia || l.check_in || "", godzWyjscia: u.godzWyjscia || l.check_out || "" };
+  }
+  function stanSes(r) {
+    var os = (sesja.stan.goscie || {})[r.id_rezerwacji] || [];
+    var kart = os.filter(function (o) { return o && (o.nombre || o.apellido1); }).length;
+    var bl = SES.sprawdz(r, os, ustawSes(r));
+    var gotowa = kart > 0 && bl.length === 0;
+    var opis = !kart ? '<span class="znak uwaga">brak danych gości</span> (wczytaj odesłaną kartę)'
+      : gotowa ? '<span class="znak info">gotowa do SES ✓</span> osób: ' + kart
+      : 'osób z kart: ' + kart + " z " + (Number(r.liczba_osob) || "?") + ' · <span class="znak pilne">do poprawy: ' + bl.length + "</span>";
+    return { kart: kart, bledy: bl, gotowa: gotowa, opis: opis };
+  }
+
+  // ---------- wczytanie odesłanych kart ----------
+  async function wczytajKarty(pliki) {
+    if (!sesja) return;
+    var raport = [];
+    for (var i = 0; i < pliki.length; i++) {
+      var f = pliki[i], w;
+      try { w = await SES.czytajKarte(new Uint8Array(await f.arrayBuffer()), f.name); }
+      catch (x) { w = { ok: false, komunikat: "Nie udało się odczytać pliku (" + (x && x.name || "błąd") + ")." }; }
+      var etyk = "Karta " + (w.nr || "(bez numeru)");
+      if (!w.ok) { raport.push("<b>" + esc(etyk) + ":</b> " + esc(w.komunikat)); continue; }
+      var r = rezWgNr[w.nr];
+      if (!r) { raport.push("<b>" + esc(etyk) + ":</b> nie ma w telefonie rezerwacji o tym numerze. Wczytaj najpierw aktualny wydruk z Bookinga."); continue; }
+      var stare = sesja.stan.goscie[w.nr] || [], nowe = stare.slice();
+      w.osoby.forEach(function (o, j) {
+        if (!(o.nombre || o.apellido1 || o.numero_documento)) return;          // pusta strona karty: zostaw, co było
+        if (stare[j] && stare[j].codigo_municipio && o.pais === stare[j].pais) o.codigo_municipio = stare[j].codigo_municipio;
+        nowe[j] = o;
+      });
+      sesja.stan.goscie[w.nr] = nowe;
+      var z = sesja.stan.zmiany; z[w.nr] = Object.assign({}, z[w.nr] || {}, { ankieta: "wypełniona" });
+      zlozRezerwacje();
+      var st = stanSes(rezWgNr[w.nr]);
+      raport.push("<b>" + esc(etyk) + "</b> (" + esc(lokal(r).nazwa_robocza) + "): osób " + st.kart + " z " + esc(r.liczba_osob) + ". " +
+        (st.gotowa ? "Gotowa do SES ✓" : "Do poprawy: " + st.bledy.length + ' <button data-ses-sprawdz="' + bNr(r) + '">Sprawdź</button>'));
+    }
+    var ok = await zapisz();
+    rysuj();
+    pokazKomunikat(raport.join("<br>") +
+      (ok ? "" : '<br><b style="color:var(--czerwony)">Nie udało się zapisać w pamięci telefonu.</b>') +
+      (sesja.demo ? "<br>(demo: nic nie jest zapisywane)" : "<p>Dane gości są już zaszyfrowane w dashboardzie. Plik karty możesz usunąć z telefonu po zgłoszeniu do SES.</p>"), false, true);
+  }
+  document.addEventListener("change", function (e) {
+    var inp = e.target.closest && e.target.closest("[data-plik-karta]");
+    if (!inp) return;
+    var pliki = Array.from(inp.files || []); inp.value = "";
+    if (pliki.length) wczytajKarty(pliki);
+  });
+
+  // ---------- sprawdzanie i poprawianie danych gości ----------
+  var POLA_SES = [
+    ["nombre", "Imię (nombre)"], ["apellido1", "Nazwisko (apellido 1)"], ["apellido2", "Drugie nazwisko (apellido 2)"], ["fecha_nacimiento", "Data urodzenia", "date"],
+    ["nacionalidad", "Narodowość", "KRAJE"], ["sexo", "Płeć", "PLEC"], ["tipo_documento", "Rodzaj dokumentu", "DOKUMENTY"], ["numero_documento", "Numer dokumentu"],
+    ["soporte", "Numer soporte (DNI/NIE)"], ["telefono", "Telefon"], ["correo", "E-mail"], ["parentesco", "Pokrewieństwo z dzieckiem", "POKREWIENSTWO"],
+    ["direccion", "Adres"], ["direccion2", "Adres dodatkowy"], ["pais", "Kraj zamieszkania", "KRAJE"], ["municipio", "Miejscowość"],
+    ["codigo_municipio", "Kod gminy INE (tylko adres w Hiszpanii, 5 cyfr)"], ["codigo_postal", "Kod pocztowy"]
+  ];
+  var nrOkna = null;
+  function oknoGosci(nr) {
+    var r = rezWgNr[nr]; if (!r) return;
+    nrOkna = nr;
+    var os = (sesja.stan.goscie[nr] || []).slice(), n = Math.max(Number(r.liczba_osob) || 0, os.length, 1);
+    var bl = SES.sprawdz(r, os, ustawSes(r));
+    function bledyPola(i, p) { return bl.filter(function (b) { return b.osoba === i && b.pole === p; }); }
+    var ogolne = bl.filter(function (b) { return b.osoba < 0; });
+    var h = "<h3>Dane gości do SES · " + esc(nr) + "</h3>" +
+      '<div class="szczegoly">' + esc(lokal(r).nazwa_robocza) + " · " + krotkaData(r.przyjazd) + "–" + krotkaData(r.wyjazd) + " · " + osobyRez(r) + "</div>" +
+      (bl.length ? '<p class="bl">Do poprawy: ' + bl.length + "</p>" : '<p class="ok-ses">Wszystko się zgadza: rezerwacja gotowa do pliku SES.</p>') +
+      ogolne.map(function (b) { return '<div class="bl">• ' + esc(b.tekst) + "</div>"; }).join("");
+    for (var i = 0; i < n; i++) {
+      var o = os[i] || {};
+      h += "<fieldset><legend>Osoba " + (i + 1) + (o.nombre || o.apellido1 ? ": " + esc((o.nombre || "") + " " + (o.apellido1 || "")) : " (brak karty)") + "</legend><div class=\"dwa\">";
+      POLA_SES.forEach(function (p) {
+        var v = o[p[0]] || "", e = bledyPola(i, p[0]), pole;
+        if (p[2] === "date") pole = '<input type="date" data-o="' + i + '" data-p="' + p[0] + '" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "") + '">' + (/^\?/.test(v) ? '<span class="bl">na karcie: ' + esc(v.slice(1)) + "</span>" : "");
+        else if (p[2]) {
+          var lista = KartaPdf[p[2]], znany = lista.some(function (x) { return x[0] === v; });
+          pole = '<select data-o="' + i + '" data-p="' + p[0] + '"><option value="">—</option>' +
+            (v && !znany ? '<option value="' + esc(v) + '" selected>? ' + esc(v.replace(/^\?/, "")) + " (nierozpoznane)</option>" : "") +
+            lista.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (x[0] === v ? " selected" : "") + ">" + esc(x[1]) + "</option>"; }).join("") + "</select>";
+        } else pole = '<input data-o="' + i + '" data-p="' + p[0] + '" value="' + esc(v) + '"' + (p[0] === "codigo_municipio" ? ' inputmode="numeric" maxlength="5"' : "") + ">";
+        h += '<div class="' + (e.length ? "zle" : "") + '"><label>' + esc(p[1]) + pole + "</label>" + e.map(function (b) { return '<div class="bl">' + esc(b.tekst) + "</div>"; }).join("") + "</div>";
+      });
+      h += "</div></fieldset>";
+    }
+    h += '<div class="przyciski"><button type="button" data-ses-zamknij="1">Zamknij</button><button type="button" class="zapisz" data-ses-zapisz="1">Zapisz i sprawdź</button></div>' +
+      (os.length ? '<button type="button" class="usun" data-ses-usun="1">Usuń dane gości tej rezerwacji z telefonu</button>' : "");
+    okno(h);
+  }
+  async function zapiszGosci() {
+    var nr = nrOkna, r = rezWgNr[nr]; if (!r) return;
+    var os = (sesja.stan.goscie[nr] || []).slice();
+    $("okno-ses").querySelectorAll("[data-o]").forEach(function (el) {
+      var i = +el.getAttribute("data-o"), p = el.getAttribute("data-p"), v = el.value.trim();
+      if (p === "numero_documento" || p === "soporte" || p === "codigo_postal") v = v.toUpperCase().replace(/\s/g, "");
+      if (p === "telefono") v = v.replace(/[^\d+]/g, "");
+      if (p === "correo") v = v.toLowerCase();
+      if (p === "fecha_nacimiento" && !v && /^\?/.test((os[i] || {})[p] || "")) return;   // zostaw nierozpoznaną datę z karty
+      os[i] = os[i] || {}; os[i][p] = v;
+    });
+    sesja.stan.goscie[nr] = os.map(function (o) { return o || {}; }).filter(function (o, i, a) { return i < (Number(r.liczba_osob) || a.length) || o.nombre || o.apellido1; });
+    var ok = await zapisz();
+    rysuj(); oknoGosci(nr);
+    if (!ok) pokazKomunikat("Nie udało się zapisać w pamięci telefonu. Zrób kopię zapasową.", true);
+  }
+
+  // ---------- ustawienia SES ----------
+  function oknoUstawien() {
+    var u = sesja.stan.ses || {}, kody = u.kody || {};
+    var h = "<h3>Ustawienia SES</h3>" +
+      '<div class="szczegoly">Te wartości trafiają do pliku XML. Kody lokali nadał SES przy rejestracji apartamentów (código de establecimiento). Zapisują się zaszyfrowane w tym telefonie.</div>' +
+      '<fieldset><legend>Dla wszystkich rezerwacji</legend><div class="dwa">' +
+      '<label>Rodzaj płatności (tipoPago)<select data-u="tipoPago"><option value="">—</option>' +
+      SES.TYPY_PLATNOSCI.map(function (t) { return '<option value="' + t[0] + '"' + (u.tipoPago === t[0] ? " selected" : "") + ">" + esc(t[0] + " · " + t[1]) + "</option>"; }).join("") + "</select></label>" +
+      "<div></div>" +
+      '<label>Godzina wejścia, gdy rezerwacja nie ma godziny przyjazdu<input type="time" data-u="godzWejscia" value="' + esc(u.godzWejscia || "") + '"></label>' +
+      '<label>Godzina wyjścia<input type="time" data-u="godzWyjscia" value="' + esc(u.godzWyjscia || "") + '"></label>' +
+      "</div></fieldset><fieldset><legend>Kody lokali z SES</legend>" +
+      LOKALE.slice().sort(function (a, b) { return a.nazwa_robocza.localeCompare(b.nazwa_robocza, "es"); }).map(function (l) {
+        return '<label>' + esc(l.nazwa_robocza) + '<input data-kod="' + esc(l.id_lokalu) + '" maxlength="10" value="' + esc(kody[l.id_lokalu] || "") + '"></label>';
+      }).join("") + "</fieldset>" +
+      '<div class="przyciski"><button type="button" data-ses-zamknij="1">Anuluj</button><button type="button" class="zapisz" data-ses-zapisz-ust="1">Zapisz</button></div>';
+    okno(h);
+  }
+  async function zapiszUstawienia() {
+    var u = Object.assign({}, sesja.stan.ses || {}), kody = Object.assign({}, u.kody || {}), o = $("okno-ses");
+    o.querySelectorAll("[data-u]").forEach(function (el) { u[el.getAttribute("data-u")] = el.value.trim(); });
+    o.querySelectorAll("[data-kod]").forEach(function (el) { var v = el.value.trim(); if (v) kody[el.getAttribute("data-kod")] = v; else delete kody[el.getAttribute("data-kod")]; });
+    u.kody = kody; sesja.stan.ses = u;
+    var ok = await zapisz();
+    zamknijOkno(); rysuj();
+    pokazKomunikat(ok ? "Ustawienia SES zapisane." : "Nie udało się zapisać w pamięci telefonu.", !ok);
+  }
+
+  // ---------- plik XML dla jednego apartamentu ----------
+  async function plikSes(idL) {
+    var lista = REZ.filter(function (r) { return r.id_lokalu === idL && !czyAnulowana(r) && r.ses === "do zgłoszenia" && r.wyjazd >= DZIS; });
+    var gotowe = lista.filter(function (r) { return stanSes(r).gotowa; });
+    if (!gotowe.length) return;
+    var kod = ustawSes(gotowe[0]).kod;
+    var tresc = SES.xml(kod, gotowe.map(function (r) { return { rez: r, osoby: sesja.stan.goscie[r.id_rezerwacji], ustaw: ustawSes(r) }; }));
+    var t = new Date(), stempel = naTekst(t).replace(/-/g, "") + "-" + String(t.getHours()).padStart(2, "0") + String(t.getMinutes()).padStart(2, "0");
+    var nazwa = "SES-" + kod.replace(/[^A-Za-z0-9-]/g, "") + "-" + stempel + ".xml";
+    var pominiete = lista.length - gotowe.length;
+    // claude.ai nie pozwala zapisać pliku .xml (lista dozwolonych rozszerzeń), więc tam zapisujemy .xml.txt
+    var jakoTxt = !!pobieranie, zapisana = jakoTxt ? nazwa + ".txt" : nazwa;
+    if (await zapiszPlik(zapisana, new Blob([tresc], { type: jakoTxt ? "text/plain" : "application/xml" })))
+      pokazKomunikat("<b>Zapisano " + esc(zapisana) + "</b>: rezerwacji " + gotowe.length + " (" + gotowe.map(function (r) { return esc(r.id_rezerwacji); }).join(", ") + ")." +
+        (pominiete ? "<br>Pominięte, bo wymagają poprawek: " + pominiete + "." : "") +
+        (jakoTxt ? "<p><b>Uwaga:</b> claude.ai nie zapisuje plików XML. Przed wgraniem zmień nazwę pliku w Pobranych na <b>" + esc(nazwa) +
+          "</b> (usuń końcówkę „.txt”). Na Twojej stronie na GitHub plik od razu będzie .xml.</p>" : "") +
+        "<p>1. W SES.Hospedajes: alta masiva → Partes de viajeros → załącz ten plik.<br>2. Gdy SES przyjmie zgłoszenia, odhacz przy rezerwacjach <b>✓ zgłoszone</b>.<br>3. Usuń plik XML z telefonu (Pobrane): są w nim dane gości.</p>", false, true);
+  }
+
+  document.addEventListener("click", async function (e) {
+    var b;
+    if (!sesja) return;
+    if ((b = e.target.closest("[data-ses-sprawdz]"))) { oknoGosci(b.getAttribute("data-ses-sprawdz")); return; }
+    if ((b = e.target.closest("[data-ses-ustawienia]"))) { oknoUstawien(); return; }
+    if ((b = e.target.closest("[data-ses-plik]"))) { plikSes(b.getAttribute("data-ses-plik")); return; }
+    if ((b = e.target.closest("[data-ses-zamknij]"))) { zamknijOkno(); return; }
+    if ((b = e.target.closest("[data-ses-zapisz]"))) { zapiszGosci(); return; }
+    if ((b = e.target.closest("[data-ses-zapisz-ust]"))) { zapiszUstawienia(); return; }
+    if ((b = e.target.closest("[data-ses-usun]"))) {
+      if (!confirm("Usunąć dane gości tej rezerwacji z telefonu? Tego nie da się cofnąć (chyba że wczytasz kartę jeszcze raz).")) return;
+      delete sesja.stan.goscie[nrOkna]; await zapisz(); zamknijOkno(); rysuj(); pokazKomunikat("Usunięto dane gości rezerwacji " + nrOkna + ".");
+    }
+  });
 
   // ---------- import wydruku z Bookinga ----------
   $("plik-booking").addEventListener("change", async function () {
